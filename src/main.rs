@@ -1,164 +1,106 @@
-//! SigmaOS-log-aggregation — CLI over the persistent log store.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! sigmaos-logs — journal log aggregation and statistics.
 //!
-//! Commands:
-//!   log add <id> <name> [kind] [detail]
-//!   log list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//! Usage:
+//!   sigmaos-logs stats [journalctl args...]
+//!   sigmaos-logs errors [journalctl args...]
+//!   sigmaos-logs units [journalctl args...]
+//!   sigmaos-logs tail [--limit N] [journalctl args...]
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_LOG_AGGREGATION_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/log-aggregation.db`.
+//! Extra args are passed to journalctl, e.g. `-k`, `-u sshd`,
+//! `--since "1 hour ago"`, `-p err`. Env SIGMAOS_JOURNALCTL overrides
+//! the binary.
 
-use std::path::PathBuf;
+use log_aggregation as lib;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use log_aggregation::{Event, Log, LogAggregation};
-
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-log-aggregation: {msg}");
-    ExitCode::FAILURE
-}
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-log-aggregation [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 log add <id> <name> [kind] [detail]\n\
-         \x20 log list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
+    eprintln!("usage: sigmaos-logs <stats|errors|units|tail> [journalctl args...]");
     std::process::exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_LOG_AGGREGATION_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/log-aggregation.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/log-aggregation.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("log-aggregation.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
-    }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match LogAggregation::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
+    let cmd = args[1].as_str();
+    // Everything after the subcommand goes to journalctl, except our
+    // own --limit for tail.
+    let mut limit = 20usize;
+    let mut jc_args: Vec<String> = Vec::new();
+    let mut i = 2;
+    while i < args.len() {
+        if args[i] == "--limit" && i + 1 < args.len() {
+            limit = args[i + 1].parse().unwrap_or(20);
+            i += 2;
+        } else {
+            jc_args.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let jc_refs: Vec<&str> = jc_args.iter().map(|s| s.as_str()).collect();
 
-    let mut dirty = false;
+    let entries = match lib::collect(&jc_refs) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("sigmaos-logs: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let stats = lib::stats(&entries);
+
     match cmd {
-        "log" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_log(Log {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for it in store.logs() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
         "stats" => {
-            println!("logs: {}", store.log_count());
-            println!("events: {}", store.event_count());
+            println!("entries: {}", stats.total);
+            println!("errors (priority<=err): {}", stats.errors);
+            println!("\npriority histogram:");
+            for (p, n) in &stats.by_priority {
+                println!("  {:<8} {}", p.label(), n);
+            }
+            println!("\ntop units:");
+            let mut units: Vec<_> = stats.by_unit.iter().collect();
+            units.sort_by_key(|e| std::cmp::Reverse(*e.1));
+            for (u, n) in units.iter().take(10) {
+                println!("  {n:>7}  {u}");
+            }
+        }
+        "errors" => {
+            let mut shown = 0;
+            for e in entries.iter().rev() {
+                if e.priority.is_some_and(|p| p <= lib::Priority::Error) {
+                    println!(
+                        "{} {}: {}",
+                        lib::fmt_timestamp(&e.timestamp),
+                        e.unit.as_deref().unwrap_or("-"),
+                        e.message
+                    );
+                    shown += 1;
+                    if shown >= limit {
+                        break;
+                    }
+                }
+            }
+            eprintln!("{shown} error-level entries (limit {limit})");
+        }
+        "units" => {
+            let mut units: Vec<_> = stats.by_unit.iter().collect();
+            units.sort_by_key(|e| std::cmp::Reverse(*e.1));
+            for (u, n) in units {
+                println!("{n:>8}  {u}");
+            }
+        }
+        "tail" => {
+            for e in entries.iter().rev().take(limit) {
+                println!(
+                    "{} {}: {}",
+                    lib::fmt_timestamp(&e.timestamp),
+                    e.unit.as_deref().unwrap_or("-"),
+                    e.message
+                );
+            }
         }
         _ => usage(),
-    }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
     }
     ExitCode::SUCCESS
 }
