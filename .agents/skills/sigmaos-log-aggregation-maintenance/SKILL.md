@@ -1,6 +1,6 @@
 ---
 name: sigmaos-log-aggregation-maintenance
-description: Maintain SigmaOS-log-aggregation (system): Log Aggregation
+description: "Maintain SigmaOS-log-aggregation (system): Log Aggregation"
 ---
 
 # SigmaOS-log-aggregation Maintenance & Parity Skill
