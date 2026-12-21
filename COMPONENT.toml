@@ -7,7 +7,7 @@ description = "Log Aggregation"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-log-aggregation"]
 depends_on = []
 
 [maturity]
