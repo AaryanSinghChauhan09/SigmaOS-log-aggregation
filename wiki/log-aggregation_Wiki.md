@@ -4,7 +4,7 @@ Log Aggregation
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-log-aggregation`
 - **Maturity:** Implemented
 - **Language:** rust
 
