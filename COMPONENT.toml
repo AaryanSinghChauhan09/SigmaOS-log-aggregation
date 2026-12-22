@@ -3,7 +3,7 @@ name = "SigmaOS-log-aggregation"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Log Aggregation"
+description = "Journal log aggregation and analysis."
 upstream = []
 
 [contract]

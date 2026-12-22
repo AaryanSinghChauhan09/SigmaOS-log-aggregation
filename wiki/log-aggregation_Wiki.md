@@ -1,6 +1,6 @@
 # SigmaOS-log-aggregation Component Wiki
 
-Log Aggregation
+Journal log aggregation and analysis.
 
 ## Component contract
 

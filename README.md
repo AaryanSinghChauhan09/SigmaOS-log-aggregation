@@ -1,6 +1,6 @@
 # SigmaOS-log-aggregation
 
-- **Description:** Log Aggregation
+- **Description:** Journal log aggregation and analysis.
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~495 non-empty LOC
 - **Tests:** `tests/` present

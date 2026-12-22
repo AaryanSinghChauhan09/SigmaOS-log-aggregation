@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Log Aggregation
+- **Description:** Journal log aggregation and analysis.
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-log-aggregation` · Version `0.1.0` · Kind `observability` · Category `Observability`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
